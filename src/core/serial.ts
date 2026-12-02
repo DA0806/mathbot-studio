@@ -7,6 +7,7 @@ export interface Transport {
 export class WebSerialTransport implements Transport {
   private port: SerialPort;
   private reader?: ReadableStreamDefaultReader<Uint8Array>;
+  private writer?: WritableStreamDefaultWriter<Uint8Array>;
   private active = false;
   private readLoop?: Promise<void>;
   private closing?: Promise<void>;
@@ -15,16 +16,13 @@ export class WebSerialTransport implements Transport {
   }
   async open(baud: number) {
     await this.port.open({ baudRate: baud });
+    if (!this.port.writable) throw Error("Puerto no disponible");
+    this.writer = this.port.writable.getWriter();
     this.active = true;
   }
   async write(line: string) {
-    if (!this.port.writable) throw Error("Puerto no disponible");
-    const w = this.port.writable.getWriter();
-    try {
-      await w.write(new TextEncoder().encode(line + "\n"));
-    } finally {
-      w.releaseLock();
-    }
+    if (!this.writer) throw Error("Puerto no disponible");
+    await this.writer.write(new TextEncoder().encode(line + "\n"));
   }
   read(onLine: (line: string) => void, onEnd: (error?: unknown) => void) {
     this.readLoop = (async () => {
@@ -60,6 +58,8 @@ export class WebSerialTransport implements Transport {
         await this.reader?.cancel();
         await this.readLoop;
       } finally {
+        this.writer?.releaseLock();
+        this.writer = undefined;
         await this.port.close();
       }
     })();
@@ -77,13 +77,13 @@ export class CommandQueue {
     private tx: (s: string) => Promise<void>,
     private timeout = 3000,
   ) {}
-  async send(line: string) {
+  async send(line: string, timeout = this.timeout) {
     if (this.closed || this.pending)
       throw Error("Cola ocupada o sesión inválida");
     return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
         () => this.fail("Tiempo de respuesta agotado"),
-        this.timeout,
+        timeout,
       );
       this.pending = { resolve, reject, timer };
       this.tx(line).catch(() => this.fail("Error de transmisión"));
@@ -95,7 +95,7 @@ export class CommandQueue {
       clearTimeout(this.pending.timer);
       this.pending.resolve();
       this.pending = undefined;
-    } else if (/^error/i.test(line)) this.fail(line);
+    } else if (/^(?:error|resend|rs\s*:)|(?:echo:\s*)?home\b.*\bfirst\b|homing\s+failed/i.test(line)) this.fail(line);
   }
   fail(message: string) {
     this.closed = true;

@@ -25,6 +25,7 @@ import { WebSerialTransport } from "./core/serial";
 import { MarlinDiagnostic } from "./core/marlin";
 import type { Vec } from "./core/motion";
 import View3D from "./View3D";
+import PhysicalPanel from "./PhysicalPanel";
 function App() {
   const s = useMachine();
   const [target, setTarget] = useState<Vec>({ x: 0, y: 0, z: 0 });
@@ -67,6 +68,11 @@ function App() {
   };
   const connect = async () => {
     if (usbBusy.current) return;
+    if (serial.current?.physicalStatus.busy) {
+      M("Operación física en curso. Usa PARADA para interrumpirla antes de desconectar.");
+      s.log("AVISO · Operación física en curso; usa PARADA antes de desconectar.");
+      return;
+    }
     if (s.status !== "idle") {
       M("Espera o recupera la operación antes de cambiar de conexión");
       return;
@@ -233,7 +239,7 @@ function App() {
             <b>{connected ? "DIAGNÓSTICO USB" : "SIMULACIÓN ACTIVA"}</b>
             <small>
               {connected
-                ? "Movimiento físico bloqueado"
+                ? "Revisa el panel de equipo físico"
                 : "Controlador virtual · sin hardware"}
             </small>
           </div>
@@ -256,7 +262,7 @@ function App() {
             {connected ? "Desconectar" : "Conectar USB"}
           </button>
         </div>
-        <button className="stop" onClick={s.stop}>
+        <button className="stop" onClick={() => { s.stop(); if (serial.current) void serial.current.emergency().catch(e => s.log("ERROR · " + e.message)); }}>
           <Square size={15} fill="currentColor" /> PARADA
         </button>
       </header>
@@ -267,6 +273,7 @@ function App() {
           ["programa", "Programa"],
           ["trayectorias", "Trayectorias"],
           ["fisica", "Física"],
+          ["real", "Equipo físico"],
           ["ajustes", "Ajustes"],
         ].map(([id, label]) => (
           <button
@@ -414,6 +421,8 @@ function App() {
                     ? "Programa"
                     : tab === "trayectorias"
                       ? "Trayectorias"
+                      : tab === "real"
+                        ? "Equipo físico"
                       : tab === "fisica"
                         ? "Módulo de física"
                         : "Configuración"}
@@ -745,6 +754,8 @@ function App() {
                     virtual actual; revisa el acceso seguro a (75,75,30).
                   </p>
                 </>
+              ) : tab === "real" ? (
+                <PhysicalPanel session={serial.current} source={source} onStop={() => { s.stop(); if (serial.current) void serial.current.emergency().catch(e => s.log("ERROR · " + e.message)); }} />
               ) : tab === "fisica" ? (
                 <>
                   <div className="task-title">
@@ -1042,7 +1053,7 @@ function App() {
               <p>
                 {s.status === "error"
                   ? "La parada invalida la referencia y el programa."
-                  : "Hardware bloqueado hasta completar integración y calibración."}
+                  : "Consulta autorización y calibración en Equipo físico."}
               </p>
               {s.status === "error" && (
                 <button onClick={s.recover}>Recuperar simulación</button>

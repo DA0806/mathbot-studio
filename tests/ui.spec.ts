@@ -59,6 +59,7 @@ test("avisos y estados del tema claro mantienen contraste", async ({ page }) => 
   await page.getByRole("button", { name: "Tema claro" }).click();
   await page.getByRole("button", { name: "Control", exact: true }).click();
   await page.getByRole("button", { name: "Cargar tres pétalos · MATLAB" }).click();
+  await expect(page.locator(".message").first()).toBeVisible();
   const ratios = await page.locator(".message, .live, .telemetry .warn").evaluateAll(elements => elements.map(el => {
     const rgb = (s:string) => (s.match(/\d+/g) || []).slice(0,3).map(Number);
     const fg = rgb(getComputedStyle(el).color);
@@ -71,4 +72,15 @@ test("avisos y estados del tema claro mantienen contraste", async ({ page }) => 
   }));
   expect(ratios.length).toBeGreaterThanOrEqual(3);
   for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+});
+
+test("panel físico parte bloqueado y permite registrar calibración sin conectar", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Equipo físico", exact: true }).click();
+  await expect(page.getByText("Conecta USB para diagnóstico. AUX no disponible.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Autorizar sesión" })).toBeDisabled();
+  await page.getByText("Asistente de calibración: mediciones y revisión").click();
+  await page.getByLabel("Recorrido mm").fill("100");
+  await expect(page.getByLabel("Manifiesto de calibración")).toHaveValue(/"travel_mm": 100/);
+  await expect(page.getByRole("button", { name: "Homing XYZ supervisado" })).toBeDisabled();
 });
