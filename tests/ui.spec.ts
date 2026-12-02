@@ -1,0 +1,74 @@
+import { test, expect } from "@playwright/test";
+test("flujo seguro de simulación y programa", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByText("SIMULACIÓN ACTIVA")).toBeVisible();
+  await page.getByRole("button", { name: "Referenciar XYZ" }).click();
+  await page.getByRole("button", { name: "X positivo" }).click();
+  await expect(page.getByText("5.00", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Programa", exact: true }).click();
+  await page.locator("textarea").fill("G21\nG90\nG1 X10 Y10 F600");
+  await page.getByRole("button", { name: "Validar contenido" }).click();
+  await page.getByRole("button", { name: "Ejecutar simulación" }).click();
+  await expect(page.getByText("100%", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "PARADA" }).click();
+  await expect(page.getByText("RECUPERACIÓN REQUERIDA")).toBeVisible();
+});
+
+test("importación de archivo y secuencia virtual", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Referenciar XYZ" }).click();
+  await page.getByRole("button", { name: "Programa", exact: true }).click();
+  await page.locator('input[type="file"]').setInputFiles({
+    name: "ejemplo.gcode",
+    mimeType: "text/plain",
+    buffer: Buffer.from("G21\nG90\nG1 X5 Y5 F600"),
+  });
+  await expect(page.getByText("1 segmentos", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ejecutar simulación" }).click();
+  await expect(page.getByText("100%", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Física", exact: true }).click();
+  await page.getByRole("button", { name: "Sensor virtual: LIBRE" }).click();
+  await page
+    .getByRole("button", { name: "Ejecutar secuencia virtual de nueve etapas" })
+    .click();
+  await expect(
+    page.getByText("SIM · Secuencia finalizada; liberación virtual"),
+  ).toBeVisible({ timeout: 10000 });
+});
+
+test("movimiento absoluto y perfil local no conservan referencia", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Referenciar XYZ" }).click();
+  await page.getByLabel("Destino X").fill("25");
+  await page.getByRole("button", { name: "Mover a XYZ virtual" }).click();
+  await expect(page.getByText("25.00", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await page.getByLabel("Nombre del perfil").fill("Ensayo");
+  await page.getByRole("button", { name: "Guardar perfil" }).click();
+  await page.getByRole("button", { name: "Cargar perfil" }).click();
+  await expect(page.getByText("DESCONOCIDA", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Tema claro" }).click();
+  await expect(page.locator(".app")).toHaveClass(/light/);
+});
+
+test("avisos y estados del tema claro mantienen contraste", async ({ page }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Ajustes", exact: true }).click();
+  await page.getByRole("button", { name: "Tema claro" }).click();
+  await page.getByRole("button", { name: "Control", exact: true }).click();
+  await page.getByRole("button", { name: "Cargar tres pétalos · MATLAB" }).click();
+  const ratios = await page.locator(".message, .live, .telemetry .warn").evaluateAll(elements => elements.map(el => {
+    const rgb = (s:string) => (s.match(/\d+/g) || []).slice(0,3).map(Number);
+    const fg = rgb(getComputedStyle(el).color);
+    let parent:Element|null = el;
+    while(parent && getComputedStyle(parent).backgroundColor === "rgba(0, 0, 0, 0)") parent=parent.parentElement;
+    const bg = rgb(getComputedStyle(parent!).backgroundColor);
+    const luminance = (v:number[]) => v.map(n=>{const x=n/255; return x<=0.04045?x/12.92:((x+0.055)/1.055)**2.4;}).reduce((sum,n,i)=>sum+n*[0.2126,0.7152,0.0722][i],0);
+    const a=luminance(fg),b=luminance(bg);
+    return (Math.max(a,b)+0.05)/(Math.min(a,b)+0.05);
+  }));
+  expect(ratios.length).toBeGreaterThanOrEqual(3);
+  for (const ratio of ratios) expect(ratio).toBeGreaterThanOrEqual(4.5);
+});
