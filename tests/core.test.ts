@@ -63,6 +63,7 @@ describe("cola serial", () => {
     const port = {
       open: async () => {},
       readable: stream,
+      writable: new WritableStream<Uint8Array>(),
       close,
     } as unknown as SerialPort;
     const t = new WebSerialTransport(port);

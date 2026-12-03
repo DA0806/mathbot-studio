@@ -1,7 +1,7 @@
 import { it, expect, vi } from "vitest";
 import { MarlinDiagnostic } from "../src/core/marlin";
 import type { Transport } from "../src/core/serial";
-it("diagnostica Marlin en transporte falso sin exponer movimiento", async () => {
+it("diagnostica Marlin genérico sin habilitar movimiento", async () => {
   const sent: string[] = [];
   let onLine: (s: string) => void = () => {};
   const fake: Transport = {
@@ -24,7 +24,7 @@ it("diagnostica Marlin en transporte falso sin exponer movimiento", async () => 
   await adapter.endstops();
   await adapter.close();
   expect(sent).toEqual(["M115", "M114", "M119"]);
-  expect("move" in adapter).toBe(false);
+  await expect(adapter.move({ x: 1, y: 0, z: 0 }, 100)).rejects.toThrow();
 });
 it("acepta start durante arranque y rechaza un reset posterior", async () => {
   vi.useFakeTimers();

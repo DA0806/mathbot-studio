@@ -12,9 +12,10 @@ export function parseGcode(
   start: Vec,
   limits: Vec,
   maxFeed: number,
+  initialOffset: Vec = zero(),
 ): Program {
   let p = { ...start },
-    offset = zero(),
+    offset = { ...initialOffset },
     absolute = true,
     unit = 1,
     feed = 300,
