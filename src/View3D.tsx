@@ -61,3 +61,32 @@ export default function View3D({
     </Canvas>
   );
 }
+
+export function PhysicalView3D({ pose, route }: { pose?: Vec; route: Vec[] }) {
+  const point = (p: Vec): [number, number, number] => [
+    p.x - 118.5,
+    48 - p.z,
+    p.y - 147.5,
+  ];
+  return (
+    <Canvas aria-label="Vista 3D del área física y la trayectoria planificada">
+      <color attach="background" args={["#161d1c"]} />
+      <PerspectiveCamera makeDefault position={[380, 260, 420]} fov={45} />
+      <ambientLight intensity={1.5} />
+      <mesh position={[0, 24, 0]}>
+        <boxGeometry args={[237, 48, 295]} />
+        <meshBasicMaterial color="#778582" wireframe />
+      </mesh>
+      {route.length > 1 && (
+        <Line points={route.map(point)} color="#a8e466" lineWidth={2} />
+      )}
+      {pose && (
+        <mesh position={point(pose)}>
+          <sphereGeometry args={[4, 12, 12]} />
+          <meshStandardMaterial color="white" />
+        </mesh>
+      )}
+      <OrbitControls target={[0, 24, 0]} />
+    </Canvas>
+  );
+}

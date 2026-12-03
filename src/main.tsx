@@ -26,6 +26,10 @@ import { MarlinDiagnostic } from "./core/marlin";
 import type { Vec } from "./core/motion";
 import View3D from "./View3D";
 import PhysicalPanel from "./PhysicalPanel";
+import DashboardPanel from "./DashboardPanel";
+import { DashboardDiagnostic } from "./core/dashboard-diagnostic";
+import ResultsPanel from "./ResultsPanel";
+import { DashboardSimulator } from "./core/dashboard-simulator";
 function App() {
   const s = useMachine();
   const [target, setTarget] = useState<Vec>({ x: 0, y: 0, z: 0 });
@@ -57,6 +61,11 @@ function App() {
     [active, A] = useState(0);
   const file = useRef<HTMLInputElement>(null);
   const serial = useRef<MarlinDiagnostic | null>(null);
+  const dashboard = useRef<DashboardDiagnostic | null>(null);
+  const [protocol, setProtocol] = useState<"dashboard" | "virtual" | "marlin">(
+    "dashboard",
+  );
+  const [, refreshDashboard] = useState(0);
   const usbBusy = useRef(false);
   const [usbTransition, setUsbTransition] = useState(false);
   const download = (name: string, text: string) => {
@@ -68,9 +77,25 @@ function App() {
   };
   const connect = async () => {
     if (usbBusy.current) return;
+    if (
+      dashboard.current &&
+      !dashboard.current.linkLost &&
+      (dashboard.current.isActing ||
+        dashboard.current.hardwareBusy ||
+        dashboard.current.mayBeMagnetOn)
+    ) {
+      M(
+        "Movimiento o imán posiblemente activos. Confirma STATUS y apaga M5 o usa PARADA antes de desconectar.",
+      );
+      return;
+    }
     if (serial.current?.physicalStatus.busy) {
-      M("Operación física en curso. Usa PARADA para interrumpirla antes de desconectar.");
-      s.log("AVISO · Operación física en curso; usa PARADA antes de desconectar.");
+      M(
+        "Operación física en curso. Usa PARADA para interrumpirla antes de desconectar.",
+      );
+      s.log(
+        "AVISO · Operación física en curso; usa PARADA antes de desconectar.",
+      );
       return;
     }
     if (s.status !== "idle") {
@@ -81,6 +106,19 @@ function App() {
     setUsbTransition(true);
     let adapter: MarlinDiagnostic | null = null;
     try {
+      if (dashboard.current) {
+        const lost = dashboard.current.linkLost;
+        await dashboard.current.close();
+        dashboard.current = null;
+        C(false);
+        F("");
+        s.set({ mode: "simulation", referenced: false, program: null });
+        if (lost)
+          M(
+            "Se perdió USB: el robot podría seguir activo. Inspecciona y asegura el equipo antes de rearmar.",
+          );
+        return;
+      }
       if (serial.current) {
         adapter = serial.current;
         await adapter.close();
@@ -90,9 +128,22 @@ function App() {
         s.set({ mode: "simulation", referenced: false, program: null });
         return;
       }
-      if (!("serial" in navigator)) throw Error("Web Serial requiere Chrome o Edge en localhost");
-      const port = await navigator.serial.requestPort();
-      const transport = new WebSerialTransport(port);
+      if (protocol !== "virtual" && !("serial" in navigator))
+        throw Error("Web Serial requiere Chrome o Edge en localhost");
+      const transport =
+        protocol === "virtual"
+          ? new DashboardSimulator()
+          : new WebSerialTransport(await navigator.serial.requestPort());
+      if (protocol !== "marlin") {
+        const instance = new DashboardDiagnostic(transport, s.log, () =>
+          refreshDashboard((v) => v + 1),
+        );
+        dashboard.current = instance;
+        s.set({ mode: "diagnostic", referenced: false, program: null });
+        await instance.open();
+        C(true);
+        return;
+      }
       const instance = new MarlinDiagnostic(transport, s.log, (reason) => {
         if (serial.current !== instance) return;
         void instance.close().catch(() => {});
@@ -117,6 +168,10 @@ function App() {
       );
     } catch (e) {
       M((e as Error).message);
+      if (dashboard.current) {
+        await dashboard.current.close().catch(() => {});
+        dashboard.current = null;
+      }
       if (adapter && serial.current === adapter) {
         await adapter.close().catch(() => {});
         serial.current = null;
@@ -130,7 +185,12 @@ function App() {
     }
   };
   const query = async (cmd: string) => {
-    if (usbBusy.current || !serial.current || !/FIRMWARE_NAME:.*MARLIN/i.test(firmware)) return;
+    if (
+      usbBusy.current ||
+      !serial.current ||
+      !/FIRMWARE_NAME:.*MARLIN/i.test(firmware)
+    )
+      return;
     const adapter = serial.current;
     usbBusy.current = true;
     setUsbTransition(true);
@@ -236,7 +296,17 @@ function App() {
         <div className="top-status">
           <i className={connected ? "amber" : "green"} />
           <div>
-            <b>{connected ? "DIAGNÓSTICO USB" : "SIMULACIÓN ACTIVA"}</b>
+            <b>
+              {dashboard.current?.linkLost
+                ? "ENLACE USB PERDIDO"
+                : dashboard.current?.isFailed
+                  ? "SESIÓN INVALIDADA"
+                  : connected && protocol === "virtual"
+                    ? "DASHBOARD VIRTUAL"
+                    : connected
+                      ? "DIAGNÓSTICO USB"
+                      : "SIMULACIÓN ACTIVA"}
+            </b>
             <small>
               {connected
                 ? "Revisa el panel de equipo físico"
@@ -246,10 +316,26 @@ function App() {
         </div>
         <div className="serial">
           <label>
+            PROTOCOLO{" "}
+            <select
+              value={protocol}
+              disabled={connected || usbTransition}
+              onChange={(e) =>
+                setProtocol(
+                  e.target.value as "dashboard" | "virtual" | "marlin",
+                )
+              }
+            >
+              <option value="dashboard">Dashboard v3</option>
+              <option value="virtual">Dashboard virtual</option>
+              <option value="marlin">Marlin histórico</option>
+            </select>
+          </label>
+          <label>
             BAUD{" "}
             <select
-              value={s.baud}
-              disabled={connected}
+              value={protocol !== "marlin" ? 115200 : s.baud}
+              disabled={connected || protocol !== "marlin"}
               onChange={(e) => s.set({ baud: +e.target.value })}
             >
               {[9600, 57600, 115200, 250000].map((n) => (
@@ -262,7 +348,20 @@ function App() {
             {connected ? "Desconectar" : "Conectar USB"}
           </button>
         </div>
-        <button className="stop" onClick={() => { s.stop(); if (serial.current) void serial.current.emergency().catch(e => s.log("ERROR · " + e.message)); }}>
+        <button
+          className="stop"
+          onClick={() => {
+            s.stop();
+            if (dashboard.current)
+              void dashboard.current
+                .emergency()
+                .catch((e) => s.log("ERROR · " + e.message));
+            if (serial.current)
+              void serial.current
+                .emergency()
+                .catch((e) => s.log("ERROR · " + e.message));
+          }}
+        >
           <Square size={15} fill="currentColor" /> PARADA
         </button>
       </header>
@@ -274,6 +373,7 @@ function App() {
           ["trayectorias", "Trayectorias"],
           ["fisica", "Física"],
           ["real", "Equipo físico"],
+          ["resultados", "Resultados"],
           ["ajustes", "Ajustes"],
         ].map(([id, label]) => (
           <button
@@ -423,9 +523,11 @@ function App() {
                       ? "Trayectorias"
                       : tab === "real"
                         ? "Equipo físico"
-                      : tab === "fisica"
-                        ? "Módulo de física"
-                        : "Configuración"}
+                        : tab === "resultados"
+                          ? "Resultados experimentales"
+                          : tab === "fisica"
+                            ? "Módulo de física"
+                            : "Configuración"}
               </h1>
             </div>
             <div className="view-switch">
@@ -755,7 +857,27 @@ function App() {
                   </p>
                 </>
               ) : tab === "real" ? (
-                <PhysicalPanel session={serial.current} source={source} onStop={() => { s.stop(); if (serial.current) void serial.current.emergency().catch(e => s.log("ERROR · " + e.message)); }} />
+                protocol !== "marlin" ? (
+                  <DashboardPanel
+                    session={dashboard.current}
+                    source={source}
+                    virtual={protocol === "virtual"}
+                  />
+                ) : (
+                  <PhysicalPanel
+                    session={serial.current}
+                    source={source}
+                    onStop={() => {
+                      s.stop();
+                      if (serial.current)
+                        void serial.current
+                          .emergency()
+                          .catch((e) => s.log("ERROR · " + e.message));
+                    }}
+                  />
+                )
+              ) : tab === "resultados" ? (
+                <ResultsPanel />
               ) : tab === "fisica" ? (
                 <>
                   <div className="task-title">
@@ -954,17 +1076,29 @@ function App() {
                     Cambiar límites invalida la referencia y el programa. Los
                     valores no habilitan hardware.
                   </p>
-                  {connected && (
+                  {connected && protocol === "marlin" && (
                     <div className="actions">
-                      <button disabled={usbTransition} onClick={() => void query("M114")}>
+                      <button
+                        disabled={usbTransition}
+                        onClick={() => void query("M114")}
+                      >
                         Consultar posición M114
                       </button>
-                      <button disabled={usbTransition} onClick={() => void query("M119")}>
+                      <button
+                        disabled={usbTransition}
+                        onClick={() => void query("M119")}
+                      >
                         Consultar finales M119
                       </button>
                     </div>
                   )}
-                  <p>{firmware || "Firmware aún no identificado."}</p>
+                  <p>
+                    {protocol === "marlin"
+                      ? firmware || "Firmware aún no identificado."
+                      : dashboard.current?.identified
+                        ? "Banner Dashboard v3 identificado."
+                        : "Firmware aún no identificado."}
+                  </p>
                 </>
               )}
               {msg && <p className="message">{msg}</p>}

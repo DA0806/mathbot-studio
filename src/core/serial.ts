@@ -1,3 +1,5 @@
+import { DashboardLines } from "./dashboard-v3";
+
 export interface Transport {
   open(baud: number): Promise<void>;
   write(line: string): Promise<void>;
@@ -26,7 +28,7 @@ export class WebSerialTransport implements Transport {
   }
   read(onLine: (line: string) => void, onEnd: (error?: unknown) => void) {
     this.readLoop = (async () => {
-      let buffer = "";
+      const lines = new DashboardLines();
       const decoder = new TextDecoder();
       try {
         if (!this.port.readable) throw Error("Puerto no disponible");
@@ -34,12 +36,10 @@ export class WebSerialTransport implements Transport {
         while (this.active) {
           const r = await this.reader.read();
           if (r.done) break;
-          buffer += decoder.decode(r.value, { stream: true });
-          let i;
-          while ((i = buffer.indexOf("\n")) >= 0) {
-            onLine(buffer.slice(0, i).replace(/\r$/, ""));
-            buffer = buffer.slice(i + 1);
-          }
+          for (const line of lines.push(
+            decoder.decode(r.value, { stream: true }),
+          ))
+            onLine(line);
         }
         if (this.active) onEnd(Error("Puerto desconectado"));
       } catch (e) {
@@ -95,7 +95,12 @@ export class CommandQueue {
       clearTimeout(this.pending.timer);
       this.pending.resolve();
       this.pending = undefined;
-    } else if (/^(?:error|resend|rs\s*:)|(?:echo:\s*)?home\b.*\bfirst\b|homing\s+failed/i.test(line)) this.fail(line);
+    } else if (
+      /^(?:error|resend|rs\s*:)|(?:echo:\s*)?home\b.*\bfirst\b|homing\s+failed/i.test(
+        line,
+      )
+    )
+      this.fail(line);
   }
   fail(message: string) {
     this.closed = true;
